@@ -1,0 +1,73 @@
+name: Lab DevSecOps | SCA Python Dependencies
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "api-lab/requirements.txt"
+      - "api-lab/Dockerfile"
+      - "scripts/sca-python-dependencies.sh"
+      - ".github/workflows/sca-python-dependencies.yml"
+
+  push:
+    branches: ["main"]
+    paths:
+      - "api-lab/requirements.txt"
+      - "api-lab/Dockerfile"
+      - "scripts/sca-python-dependencies.sh"
+      - ".github/workflows/sca-python-dependencies.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-sca-python-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sca_python_dependencies:
+    name: SCA | Python Requirements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run pip-audit SCA
+        id: pip_audit
+        shell: bash
+        run: |
+          set +e
+          ./scripts/sca-python-dependencies.sh
+          status=$?
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload artifact | pip-audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip-audit-report
+          path: sca-reports/
+          if-no-files-found: warn
+
+      - name: Fail on vulnerable Python dependencies
+        if: steps.pip_audit.outputs.exit_code != '0'
+        run: |
+          echo "pip-audit encontrou dependências Python vulneráveis."
+          echo "Revise o artifact pip-audit-report."
+          exit 1
+
+      - name: SCA Python Dependencies approved
+        if: steps.pip_audit.outputs.exit_code == '0'
+        run: |
+          echo "SCA aprovado: nenhuma vulnerabilidade conhecida encontrada nas dependências Python."

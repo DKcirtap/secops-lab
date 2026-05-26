@@ -1,0 +1,104 @@
+name: Lab DevSecOps | Container Scan | Trivy
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "01-nginx-lab.yaml"
+      - ".github/workflows/container-scan-trivy.yml"
+
+  push:
+    branches: ["main"]
+    paths:
+      - "01-nginx-lab.yaml"
+      - ".github/workflows/container-scan-trivy.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-container-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.69.3
+
+jobs:
+  trivy_container_scan:
+    name: Container Scan | Image from Kubernetes Manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract image from manifest
+        id: image
+        shell: bash
+        run: |
+          TARGET_IMAGE="$(awk '/image:/ {print $2; exit}' 01-nginx-lab.yaml)"
+
+          if [ -z "$TARGET_IMAGE" ]; then
+            echo "Nenhuma imagem encontrada em 01-nginx-lab.yaml."
+            exit 1
+          fi
+
+          echo "Imagem encontrada no manifesto: $TARGET_IMAGE"
+          echo "target_image=$TARGET_IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy Image Scan | Human readable output
+        shell: bash
+        run: |
+          docker run --rm \
+            "${TRIVY_IMAGE}" image \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --format table \
+            "${{ steps.image.outputs.target_image }}"
+
+      - name: Trivy Image Scan | JSON report
+        id: trivy_image
+        shell: bash
+        run: |
+          set +e
+
+          docker run --rm \
+            -v "${PWD}:/work" \
+            -w /work \
+            "${TRIVY_IMAGE}" image \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --format json \
+            -o trivy-container-report.json \
+            "${{ steps.image.outputs.target_image }}"
+
+          status=$?
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload artifact | Trivy Container Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-container-report
+          path: trivy-container-report.json
+          if-no-files-found: warn
+
+      - name: Fail on HIGH/CRITICAL Container findings
+        if: steps.trivy_image.outputs.exit_code != '0'
+        run: |
+          echo "Trivy encontrou vulnerabilidades HIGH/CRITICAL na imagem ${{ steps.image.outputs.target_image }}."
+          echo "Revise o artifact trivy-container-report antes de avançar."
+          exit 1
+
+      - name: Container Scan approved
+        if: steps.trivy_image.outputs.exit_code == '0'
+        run: |
+          echo "Container Scan aprovado: nenhuma vulnerabilidade HIGH/CRITICAL encontrada na imagem ${{ steps.image.outputs.target_image }}."

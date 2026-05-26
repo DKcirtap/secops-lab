@@ -1,0 +1,92 @@
+name: Lab DevSecOps | DAST Baseline | OWASP ZAP
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "URL alvo para o ZAP Baseline"
+        required: true
+        default: "http://192.168.8.152:30090"
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-dast-baseline
+  cancel-in-progress: true
+
+jobs:
+  zap_baseline:
+    name: DAST Baseline | OWASP ZAP
+    runs-on: [self-hosted, lab-devsecops, k3s, dast]
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show target
+        run: |
+          echo "Target URL: ${{ inputs.target_url }}"
+
+      - name: Validate target availability
+        shell: bash
+        run: |
+          curl -I --max-time 10 "${{ inputs.target_url }}"
+
+      - name: Prepare ZAP reports directory
+        run: |
+          rm -rf zap-reports
+          mkdir -p zap-reports
+
+      - name: Run OWASP ZAP Baseline
+        id: zap
+        shell: bash
+        run: |
+          set +e
+
+          docker run --rm \
+            -v "${PWD}/zap-reports:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t "${{ inputs.target_url }}" \
+            -m 1 \
+            -r zap-baseline.html \
+            -J zap-baseline.json \
+            -w zap-baseline.md
+
+          status=$?
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Show ZAP markdown summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f zap-reports/zap-baseline.md ]; then
+            cat zap-reports/zap-baseline.md
+          else
+            echo "Arquivo zap-baseline.md não encontrado."
+          fi
+
+      - name: Upload artifact | ZAP Baseline Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-baseline-report
+          path: zap-reports/
+          if-no-files-found: warn
+
+      - name: DAST Baseline warning policy
+        if: steps.zap.outputs.exit_code != '0'
+        run: |
+          echo "OWASP ZAP retornou exit code diferente de zero."
+          echo "Nesta fase do laboratório, DAST Baseline opera como warning/evidência, não como bloqueio."
+          echo "Revise o artifact zap-baseline-report."
+
+      - name: DAST Baseline approved
+        if: steps.zap.outputs.exit_code == '0'
+        run: |
+          echo "DAST Baseline aprovado sem alertas bloqueantes."

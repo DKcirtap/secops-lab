@@ -1,0 +1,79 @@
+name: Lab DevSecOps | Publish API Image | GHCR
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag da imagem API Lab"
+        required: true
+        default: "0.2.0"
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  actions: read
+
+concurrency:
+  group: lab-devsecops-publish-api-image-ghcr
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: pddelta03/lab-devsecops-api-lab
+
+jobs:
+  publish_api_image:
+    name: Build, Scan and Publish API Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show image target
+        run: |
+          echo "Image: ${REGISTRY}/${IMAGE_NAME}:${{ inputs.image_tag }}"
+
+      - name: Login to GHCR
+        shell: bash
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login "${REGISTRY}" \
+            -u "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Build API image
+        shell: bash
+        run: |
+          docker build \
+            -t "${REGISTRY}/${IMAGE_NAME}:${{ inputs.image_tag }}" \
+            ./api-lab
+
+      - name: Save image for Trivy scan
+        shell: bash
+        run: |
+          docker save "${REGISTRY}/${IMAGE_NAME}:${{ inputs.image_tag }}" \
+            -o /tmp/api-lab-ghcr-image.tar
+
+      - name: Trivy Image Scan before publish
+        shell: bash
+        run: |
+          docker run --rm \
+            -v /tmp:/tmp \
+            aquasec/trivy:0.69.3 image \
+            --input /tmp/api-lab-ghcr-image.tar \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --format table
+
+      - name: Push API image to GHCR
+        shell: bash
+        run: |
+          docker push "${REGISTRY}/${IMAGE_NAME}:${{ inputs.image_tag }}"
+
+      - name: Publish summary
+        run: |
+          echo "Imagem publicada com sucesso:"
+          echo "${REGISTRY}/${IMAGE_NAME}:${{ inputs.image_tag }}"

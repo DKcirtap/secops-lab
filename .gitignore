@@ -1,0 +1,47 @@
+# Secrets / envs
+.env
+.env.*
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*.kubeconfig
+kubeconfig*
+config
+
+# Kubernetes secrets reais
+*secret*.yaml
+*secrets*.yaml
+
+# Logs / temporários
+*.log
+tmp/
+.cache/
+
+# Sistema / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Node/Python, caso o lab evolua
+node_modules/
+dist/
+build/
+__pycache__/
+.venv/
+
+# ZAP reports com dados de ambiente local
+zap-reports/
+
+# Runtime inventory reports
+runtime-reports/
+
+# SCA local reports
+sca-reports/
+
+# Deploy local reports
+deploy-reports/
+
+# Release orchestration reports
+release-reports/

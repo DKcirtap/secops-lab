@@ -1,0 +1,95 @@
+name: Lab DevSecOps | IaC Scan | Trivy
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "**.yaml"
+      - "**.yml"
+      - ".github/workflows/iac-scan-trivy.yml"
+
+  push:
+    branches: ["main"]
+    paths:
+      - "**.yaml"
+      - "**.yml"
+      - ".github/workflows/iac-scan-trivy.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-iac-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.69.3
+
+jobs:
+  trivy_iac_scan:
+    name: IaC Scan | Kubernetes Manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show repository files
+        run: |
+          echo "Arquivos versionados no laboratório:"
+          find . -maxdepth 3 -type f | sort
+
+      - name: Trivy Config Scan | Human readable output
+        shell: bash
+        run: |
+          docker run --rm \
+            -v "${PWD}:/work" \
+            -w /work \
+            "${TRIVY_IMAGE}" config \
+            --severity HIGH,CRITICAL \
+            --format table \
+            .
+
+      - name: Trivy Config Scan | JSON report
+        id: trivy_config
+        shell: bash
+        run: |
+          set +e
+
+          docker run --rm \
+            -v "${PWD}:/work" \
+            -w /work \
+            "${TRIVY_IMAGE}" config \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --format json \
+            -o trivy-iac-report.json \
+            .
+
+          status=$?
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload artifact | Trivy IaC Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-iac-report
+          path: trivy-iac-report.json
+          if-no-files-found: warn
+
+      - name: Fail on HIGH/CRITICAL IaC findings
+        if: steps.trivy_config.outputs.exit_code != '0'
+        run: |
+          echo "Trivy encontrou achados HIGH/CRITICAL nos manifests Kubernetes."
+          echo "Revise o artifact trivy-iac-report antes de avançar."
+          exit 1
+
+      - name: IaC Scan approved
+        if: steps.trivy_config.outputs.exit_code == '0'
+        run: |
+          echo "IaC Scan aprovado: nenhum achado HIGH/CRITICAL encontrado."

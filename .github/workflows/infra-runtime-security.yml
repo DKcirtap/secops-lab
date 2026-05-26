@@ -1,0 +1,41 @@
+name: Lab DevSecOps | Infra Runtime Security
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-infra-runtime-security
+  cancel-in-progress: true
+
+jobs:
+  infra_runtime_inventory:
+    name: Infra Runtime | K3s Inventory
+    runs-on: [self-hosted, lab-devsecops, k3s]
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Infra Runtime Inventory
+        shell: bash
+        env:
+          NAMESPACE: lab-devsecops
+          REPORT_DIR: runtime-reports
+          NGINX_URL: http://127.0.0.1:30090
+          API_URL: http://127.0.0.1:30091
+        run: |
+          chmod +x scripts/infra-runtime-inventory.sh
+          ./scripts/infra-runtime-inventory.sh
+
+      - name: Upload artifact | Runtime Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: infra-runtime-reports
+          path: runtime-reports/
+          if-no-files-found: warn

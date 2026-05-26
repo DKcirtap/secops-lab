@@ -1,0 +1,133 @@
+name: Lab DevSecOps | Deploy API Lab | K3s
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag da imagem publicada no GHCR"
+        required: true
+        default: "0.2.0"
+        type: string
+      target_url:
+        description: "URL alvo da API Lab para validação pós-deploy"
+        required: true
+        default: "http://127.0.0.1:30091"
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-deploy-api-lab-k3s
+  cancel-in-progress: true
+
+env:
+  NAMESPACE: lab-devsecops
+  DEPLOYMENT_NAME: api-lab
+  CONTAINER_NAME: api-lab
+  IMAGE: ghcr.io/pddelta03/lab-devsecops-api-lab:${{ inputs.image_tag }}
+  REPORT_DIR: deploy-reports
+
+jobs:
+  deploy_api_lab:
+    name: Deploy API Lab | K3s Rollout
+    runs-on: [self-hosted, lab-devsecops, k3s]
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show deployment target
+        shell: bash
+        run: |
+          echo "Namespace: ${NAMESPACE}"
+          echo "Deployment: ${DEPLOYMENT_NAME}"
+          echo "Container: ${CONTAINER_NAME}"
+          echo "Image: ${IMAGE}"
+          echo "Target URL: ${{ inputs.target_url }}"
+
+      - name: Validate kubectl access
+        shell: bash
+        run: |
+          kubectl get nodes -o wide
+          kubectl get ns "${NAMESPACE}"
+
+      - name: Validate GHCR pull secret
+        shell: bash
+        run: |
+          kubectl -n "${NAMESPACE}" get secret ghcr-pull-secret
+
+      - name: Apply API Kubernetes manifests
+        shell: bash
+        run: |
+          kubectl apply -f 03-api-lab-deploy.yaml
+          kubectl apply -f 04-api-lab-service.yaml
+
+      - name: Update API image from GHCR
+        shell: bash
+        run: |
+          kubectl -n "${NAMESPACE}" set image \
+            deployment/${DEPLOYMENT_NAME} \
+            ${CONTAINER_NAME}="${IMAGE}"
+
+      - name: Wait rollout
+        shell: bash
+        run: |
+          kubectl -n "${NAMESPACE}" rollout status deployment/${DEPLOYMENT_NAME} --timeout=180s
+
+      - name: Collect deploy evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "${REPORT_DIR}"
+
+          kubectl -n "${NAMESPACE}" get deploy "${DEPLOYMENT_NAME}" -o wide > "${REPORT_DIR}/01-deployment.txt" 2>&1 || true
+          kubectl -n "${NAMESPACE}" get pods -l app=api-lab -o wide > "${REPORT_DIR}/02-pods.txt" 2>&1 || true
+          kubectl -n "${NAMESPACE}" get svc api-lab-svc -o wide > "${REPORT_DIR}/03-service.txt" 2>&1 || true
+          kubectl -n "${NAMESPACE}" get endpointslice -l kubernetes.io/service-name=api-lab-svc -o wide > "${REPORT_DIR}/04-endpointslices.txt" 2>&1 || true
+          kubectl -n "${NAMESPACE}" get events --sort-by=.metadata.creationTimestamp > "${REPORT_DIR}/05-events.txt" 2>&1 || true
+          kubectl -n "${NAMESPACE}" get deploy "${DEPLOYMENT_NAME}" -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' > "${REPORT_DIR}/06-current-image.txt" 2>&1 || true
+
+      - name: Validate deployed image
+        shell: bash
+        run: |
+          current_image="$(kubectl -n "${NAMESPACE}" get deploy "${DEPLOYMENT_NAME}" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          echo "Current image: ${current_image}"
+          echo "Expected image: ${IMAGE}"
+
+          if [ "${current_image}" != "${IMAGE}" ]; then
+            echo "Imagem em execução diferente da imagem esperada."
+            exit 1
+          fi
+
+      - name: Smoke test API health
+        shell: bash
+        run: |
+          status="$(curl -s -o /tmp/api-health-response.json -w "%{http_code}" "${{ inputs.target_url }}/health")"
+          cat /tmp/api-health-response.json
+          echo
+
+          if [ "$status" != "200" ]; then
+            echo "Health check falhou. Esperado 200, recebido ${status}."
+            exit 1
+          fi
+
+      - name: Run API Security tests
+        shell: bash
+        env:
+          TARGET_URL: ${{ inputs.target_url }}
+          USER_TOKEN: user-token
+          ADMIN_TOKEN: admin-token
+        run: |
+          chmod +x scripts/api-security-tests.sh
+          ./scripts/api-security-tests.sh
+
+      - name: Upload artifact | Deploy Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-lab-deploy-reports
+          path: deploy-reports/
+          if-no-files-found: warn

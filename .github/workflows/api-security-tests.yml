@@ -1,0 +1,43 @@
+name: Lab DevSecOps | API Security Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "URL alvo da API Lab"
+        required: true
+        default: "http://127.0.0.1:30091"
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-devsecops-api-security
+  cancel-in-progress: true
+
+jobs:
+  api_security_tests:
+    name: API Security | AuthZ and Status Contract
+    runs-on: [self-hosted, lab-devsecops, k3s]
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate target availability
+        shell: bash
+        run: |
+          curl -I --max-time 10 "${{ inputs.target_url }}/health"
+
+      - name: Run API Security tests
+        shell: bash
+        env:
+          TARGET_URL: ${{ inputs.target_url }}
+          USER_TOKEN: user-token
+          ADMIN_TOKEN: admin-token
+        run: |
+          chmod +x scripts/api-security-tests.sh
+          ./scripts/api-security-tests.sh
